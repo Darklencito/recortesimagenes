@@ -1,6 +1,16 @@
 export type OutputFormat = 'image/png' | 'image/jpeg' | 'image/webp';
 export type CutMode = 'grid' | 'guides';
 export type ResizeMode = 'original' | 'widthPx' | 'heightPx' | 'widthCm' | 'heightCm';
+export type OptimizationLevel = 'lossless' | 'balanced' | 'aggressive';
+
+export interface GuideSegment {
+  /** Position in source pixels (X for vertical, Y for horizontal). */
+  pos: number;
+  /** Start coordinate along the perpendicular axis (0..total). */
+  start: number;
+  /** End coordinate along the perpendicular axis (0..total). */
+  end: number;
+}
 
 export interface ResizeConfig {
   mode: ResizeMode;
@@ -35,6 +45,10 @@ export interface Guides {
   xs: number[];
   /** Horizontal cut lines at source Y pixels (0 < y < height), sorted. */
   ys: number[];
+  /** Optional region-scoped vertical cut segments (pos=x, start..end=y1..y2). */
+  vSegments?: GuideSegment[];
+  /** Optional region-scoped horizontal cut segments (pos=y, start..end=x1..x2). */
+  hSegments?: GuideSegment[];
 }
 
 export interface SliceRect {

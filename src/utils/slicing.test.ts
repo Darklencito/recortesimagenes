@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   ZERO_SPACING,
   applySpacing,
+  asymmetricMailingGuides,
   computeSlicesFromGrid,
   computeSlicesFromGuides,
   guidesFromGrid,
+  splitRegionInGuides,
 } from './slicing';
 
 const W = 1000;
@@ -132,5 +134,37 @@ describe('applySpacing', () => {
       expect(s.width).toBeGreaterThanOrEqual(1);
       expect(s.height).toBeGreaterThanOrEqual(1);
     }
+  });
+});
+
+describe('guías parciales / por región (mailing asimétrico)', () => {
+  it('1 corte vertical al medio + 2 cortes horizontales solo en la mitad derecha = 4 piezas (1 izq + 3 der)', () => {
+    const guides = asymmetricMailingGuides(W, H, 0.5, 3);
+    const slices = computeSlicesFromGuides(W, H, guides);
+    expect(slices).toHaveLength(4);
+
+    // Pieza izquierda intacta a altura completa
+    const left = slices.find((s) => s.x === 0);
+    expect(left).toBeDefined();
+    expect(left!.width).toBe(500);
+    expect(left!.height).toBe(H);
+
+    // 3 piezas en la mitad derecha que suman exactamente H
+    const right = slices.filter((s) => s.x === 500);
+    expect(right).toHaveLength(3);
+    expect(right.every((s) => s.width === 500)).toBe(true);
+    expect(right.reduce((acc, s) => acc + s.height, 0)).toBe(H);
+  });
+
+  it('splitRegionInGuides divide solo la celda seleccionada sin afectar las demás', () => {
+    const initial = { xs: [500], ys: [] };
+    const rects = computeSlicesFromGuides(W, H, initial);
+    const rightCell = rects[1]; // x=500..1000, y=0..600
+
+    const nextGuides = splitRegionInGuides(initial, rightCell, 'horizontal', 4, W, H);
+    const nextRects = computeSlicesFromGuides(W, H, nextGuides);
+    expect(nextRects).toHaveLength(5); // 1 izq + 4 der
+    expect(nextRects.filter((r) => r.x === 0)).toHaveLength(1);
+    expect(nextRects.filter((r) => r.x === 500)).toHaveLength(4);
   });
 });

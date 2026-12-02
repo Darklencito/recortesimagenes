@@ -1,6 +1,7 @@
 {
   "name": "nodos-installer",
   "version": "1.0.0",
+  "author": "nodos.pe",
   "description": "Instalador branded de Herramientas de Diseño Nodos",
   "main": "main.cjs",
   "scripts": {
@@ -22,18 +23,17 @@
     ],
     "extraResources": [
       {
-        "from": "../release/nodos-cortes-*-win-x64.exe",
+        "from": "../release/nodos-cortes-1.0.15-win-x64.exe",
         "to": "installer.exe"
       }
     ],
     "artifactName": "nodos-instalador-${version}-win-x64.exe",
     "win": {
-      "target": "nsis",
+      "target": "portable",
       "icon": "assets/icon-1024.png"
     },
-    "nsis": {
-      "oneClick": true,
-      "perMachine": false
+    "portable": {
+      "artifactName": "nodos-instalador-${version}-win-x64.exe"
     }
   },
   "devDependencies": {

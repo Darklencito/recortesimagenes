@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { CutMode, GridConfig, Guides, SourceImage } from '../types';
-import { guidesFromGrid } from '../utils/slicing';
+import type { CutMode, GridConfig, Guides, SliceRect, SourceImage } from '../types';
+import { asymmetricMailingGuides, guidesFromGrid, splitRegionInGuides } from '../utils/slicing';
 import type { CutSpacing } from '../utils/slicing';
 
 type Orientation = 'vertical' | 'horizontal';
@@ -18,6 +18,8 @@ interface Props {
   spacing: CutSpacing;
   onSpacingChange: (sp: CutSpacing) => void;
   hideAction?: boolean;
+  selectedRegion?: SliceRect | null;
+  selectedRegionIndex?: number | null;
 }
 
 const label = 'text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400';
@@ -39,7 +41,7 @@ function orientationOf(grid: GridConfig): Orientation | null {
   return null;
 }
 
-export function CutSettingsPanel({ source, mode, grid, guides, dividing, onModeChange, onGridChange, onGuidesChange, onDivide, spacing, onSpacingChange, hideAction = false }: Props) {
+export function CutSettingsPanel({ source, mode, grid, guides, dividing, onModeChange, onGridChange, onGuidesChange, onDivide, spacing, onSpacingChange, hideAction = false, selectedRegion = null, selectedRegionIndex = null }: Props) {
   const [parts, setParts] = useState(3);
   const [orientation, setOrientation] = useState<Orientation>('vertical');
   const [xVal, setXVal] = useState('');
@@ -61,6 +63,18 @@ export function CutSettingsPanel({ source, mode, grid, guides, dividing, onModeC
   }
   function removeY(i: number) {
     onGuidesChange({ ...guides, ys: guides.ys.filter((_, idx) => idx !== i) });
+  }
+  function removeVSegment(i: number) {
+    const next = (guides.vSegments ?? []).filter((_, idx) => idx !== i);
+    onGuidesChange({ ...guides, vSegments: next.length > 0 ? next : undefined });
+  }
+  function removeHSegment(i: number) {
+    const next = (guides.hSegments ?? []).filter((_, idx) => idx !== i);
+    onGuidesChange({ ...guides, hSegments: next.length > 0 ? next : undefined });
+  }
+  function applyMailingPreset(leftRatio: number, rightRows: number) {
+    if (mode !== 'guides') onModeChange('guides');
+    onGuidesChange(asymmetricMailingGuides(source.width, source.height, leftRatio, rightRows));
   }
 
   function applyGrid(next: GridConfig) {
@@ -155,6 +169,71 @@ export function CutSettingsPanel({ source, mode, grid, guides, dividing, onModeC
         </div>
       </div>
 
+      <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/50 p-2.5 dark:border-indigo-900/60 dark:bg-indigo-500/10">
+        <div className="flex items-center justify-between">
+          <span className={label}>Plantillas Mailing (Asimétrico)</span>
+          <span className={hint}>Guías</span>
+        </div>
+        <div className="mt-1.5 grid grid-cols-1 gap-1.5">
+          <button
+            type="button"
+            onClick={() => applyMailingPreset(0.5, 3)}
+            className={`${btnSoft} justify-between text-left`}
+            title="1 corte vertical al 50% y 3 filas horizontales solo en el lado derecho"
+          >
+            <span>½ Izq + Der (3 filas)</span>
+            <span className="text-[10px] font-normal text-slate-400">1V + 2H der</span>
+          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => applyMailingPreset(0.5, 4)}
+              className={btnSoft}
+              title="1 corte vertical al 50% y 4 filas horizontales en el lado derecho"
+            >
+              ½ Izq + Der (4 filas)
+            </button>
+            <button
+              type="button"
+              onClick={() => applyMailingPreset(1 / 3, 3)}
+              className={btnSoft}
+              title="1 corte vertical a 1/3 y 3 filas horizontales en los 2/3 derechos"
+            >
+              1/3 + 2/3 (3 filas)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {mode === 'guides' && selectedRegion && (
+        <div className="rounded-xl border border-indigo-300 bg-indigo-50/80 p-2.5 dark:border-indigo-700 dark:bg-indigo-500/15">
+          <div className="flex items-center justify-between">
+            <span className={label}>Región #{(selectedRegionIndex ?? 0) + 1}</span>
+            <span className={hint}>{selectedRegion.width}×{selectedRegion.height} px</span>
+          </div>
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+            <button type="button" className={btnSoft} onClick={() => onGuidesChange(splitRegionInGuides(guides, selectedRegion, 'horizontal', 2, source.width, source.height))}>
+              + Horizontal aquí
+            </button>
+            <button type="button" className={btnSoft} onClick={() => onGuidesChange(splitRegionInGuides(guides, selectedRegion, 'vertical', 2, source.width, source.height))}>
+              + Vertical aquí
+            </button>
+          </div>
+          <div className="mt-1.5 flex gap-1">
+            {[2, 3, 4].map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={`${btnSoft} flex-1 !px-1.5 !py-1 text-[11px]`}
+                onClick={() => onGuidesChange(splitRegionInGuides(guides, selectedRegion, 'horizontal', n, source.width, source.height))}
+              >
+                {n} filas
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {mode === 'guides' && (
         <div className="rounded-xl border border-amber-200 bg-amber-50/60 p-2.5 dark:border-amber-900/70 dark:bg-amber-500/10">
           <span className={label}>Guías precisas ({source.width}×{source.height} px)</span>
@@ -175,8 +254,8 @@ export function CutSettingsPanel({ source, mode, grid, guides, dividing, onModeC
             </div>
           </div>
 
-          {(guides.xs.length > 0 || guides.ys.length > 0) && (
-            <div className="mt-2 max-h-24 space-y-1 overflow-y-auto">
+          {(guides.xs.length > 0 || guides.ys.length > 0 || (guides.vSegments?.length ?? 0) > 0 || (guides.hSegments?.length ?? 0) > 0) && (
+            <div className="mt-2 max-h-28 space-y-1 overflow-y-auto">
               {guides.xs.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className={hint}>X:</span>
@@ -193,6 +272,26 @@ export function CutSettingsPanel({ source, mode, grid, guides, dividing, onModeC
                   {guides.ys.map((y, i) => (
                     <button key={`y${y}-${i}`} type="button" onClick={() => removeY(i)} title="Quitar guía" className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-[10px] text-slate-700 hover:border-red-300 hover:text-red-600 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
                       {y} ×
+                    </button>
+                  ))}
+                </div>
+              )}
+              {(guides.vSegments?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className={hint}>V-reg:</span>
+                  {guides.vSegments!.map((s, i) => (
+                    <button key={`vs${s.pos}-${i}`} type="button" onClick={() => removeVSegment(i)} title={`X=${s.pos} (Y: ${s.start}..${s.end})`} className="rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[10px] text-amber-800 hover:border-red-300 hover:text-red-600 dark:border-amber-600 dark:bg-slate-800 dark:text-amber-200">
+                      {s.pos} ({s.start}–{s.end}) ×
+                    </button>
+                  ))}
+                </div>
+              )}
+              {(guides.hSegments?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className={hint}>H-reg:</span>
+                  {guides.hSegments!.map((s, i) => (
+                    <button key={`hs${s.pos}-${i}`} type="button" onClick={() => removeHSegment(i)} title={`Y=${s.pos} (X: ${s.start}..${s.end})`} className="rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[10px] text-amber-800 hover:border-red-300 hover:text-red-600 dark:border-amber-600 dark:bg-slate-800 dark:text-amber-200">
+                      {s.pos} ({s.start}–{s.end}) ×
                     </button>
                   ))}
                 </div>

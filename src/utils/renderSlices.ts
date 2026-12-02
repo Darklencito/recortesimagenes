@@ -1,6 +1,7 @@
-import type { OutputFormat, ResizeConfig, SliceRect, SliceResult } from '../types';
+import type { OptimizationLevel, OutputFormat, ResizeConfig, SliceRect, SliceResult } from '../types';
 import SliceWorker from '../workers/slice.worker?worker';
 import { drawHighQualityResized } from './imageTransform';
+import { optimizeBlob, optimizeCanvasToBlob } from './optimizeImage';
 
 function extFor(format: OutputFormat): string {
   if (format === 'image/jpeg') return 'jpg';
@@ -39,6 +40,7 @@ async function renderSlicesMainThread(
   quality: number,
   background: string | null,
   resize: (ResizeConfig & { dpi: number }) | null,
+  optimize: { enabled: boolean; level: OptimizationLevel } | null,
 ): Promise<SliceResult[]> {
   const ext = extFor(format);
   const pad = String(rects.length).length;
@@ -50,7 +52,9 @@ async function renderSlicesMainThread(
     c.width = w;
     c.height = h;
     drawHighQualityResized(sourceCanvas, rect.x, rect.y, rect.width, rect.height, c, w, h, background);
-    const blob = await canvasToBlob(c, format, quality);
+    const blob = optimize?.enabled
+      ? (await optimizeCanvasToBlob(c, format, quality, optimize.level)).blob
+      : await canvasToBlob(c, format, quality);
     const filename = `${String(i + 1).padStart(pad, '0')}.${ext}`;
     results.push({ ...rect, width: w, height: h, blob, url: URL.createObjectURL(blob), filename });
   }
@@ -64,6 +68,7 @@ export async function renderSlices(
   quality = 0.92,
   background: string | null = null,
   resize: (ResizeConfig & { dpi: number }) | null = null,
+  optimize: { enabled: boolean; level: OptimizationLevel } | null = null,
 ): Promise<SliceResult[]> {
   // Intentar en un Web Worker para no congelar la UI con imágenes grandes.
   if (typeof OffscreenCanvas !== 'undefined' && typeof Worker !== 'undefined' && rects.length > 0) {
@@ -79,7 +84,10 @@ export async function renderSlices(
 
       const ext = extFor(format);
       const pad = String(rects.length).length;
-      return blobs.map((blob, i) => {
+      const finalBlobs = optimize?.enabled
+        ? await Promise.all(blobs.map(async (b) => (await optimizeBlob(b, format, quality, optimize.level)).blob))
+        : blobs;
+      return finalBlobs.map((blob, i) => {
         const rect = rects[i];
         const { w, h } = outputDims(rect, resize);
         return { ...rect, width: w, height: h, blob, url: URL.createObjectURL(blob), filename: `${String(i + 1).padStart(pad, '0')}.${ext}` };
@@ -88,7 +96,7 @@ export async function renderSlices(
       // Fallback al hilo principal si el worker falla.
     }
   }
-  return renderSlicesMainThread(sourceCanvas, rects, format, quality, background, resize);
+  return renderSlicesMainThread(sourceCanvas, rects, format, quality, background, resize, optimize);
 }
 
 export function revokeSliceResults(results: SliceResult[]) {

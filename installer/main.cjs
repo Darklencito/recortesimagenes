@@ -34,6 +34,21 @@ function send(channel, payload) {
   }
 }
 
+let installCompleted = false;
+
+function scheduleSelfDelete() {
+  if (isDev) return;
+  try {
+    // Si corre como portable de electron-builder, PORTABLE_EXECUTABLE_FILE apunta al .exe original
+    const installerExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+    const desktopShortcut = path.join(app.getPath('desktop'), 'Instalador Nodos.lnk');
+    const cmd = `ping -n 4 127.0.0.1 >nul & del /f /q "${installerExe}" 2>nul & del /f /q "${desktopShortcut}" 2>nul & ping -n 3 127.0.0.1 >nul & del /f /q "${installerExe}" 2>nul`;
+    spawn('cmd.exe', ['/c', cmd], { detached: true, windowsHide: true, stdio: 'ignore' }).unref();
+  } catch {
+    /* ignore */
+  }
+}
+
 ipcMain.handle('start-install', async () => {
   const installerPath = isDev
     ? path.join(__dirname, 'installer.exe')
@@ -64,6 +79,14 @@ ipcMain.handle('start-install', async () => {
     child.on('exit', (code) => {
       clearInterval(ticker);
       if (code === 0) {
+        installCompleted = true;
+        // Limpiar cualquier acceso directo viejo de "Instalador Nodos" en el Escritorio si existiera
+        try {
+          const oldShortcut = path.join(app.getPath('desktop'), 'Instalador Nodos.lnk');
+          if (fs.existsSync(oldShortcut)) fs.unlinkSync(oldShortcut);
+        } catch {
+          /* ignore */
+        }
         send('install-status', { phase: 'done', message: '¡Instalación completa!', progress: 100 });
         resolve({ ok: true });
       } else {
@@ -109,25 +132,23 @@ ipcMain.handle('launch-app', async () => {
   const appPath = findInstalledApp();
   if (appPath) {
     spawn(appPath, { detached: true, stdio: 'ignore' }).unref();
-    // Intentar auto-eliminar el instalador tras cerrarse (best-effort)
-    try {
-      const installerExe = process.execPath;
-      const cmd = `ping -n 6 127.0.0.1 >nul & del /f /q "${installerExe}" 2>nul & ping -n 2 127.0.0.1 >nul & del /f /q "${installerExe}" 2>nul`;
-      spawn('cmd.exe', ['/c', cmd], { detached: true, windowsHide: true, stdio: 'ignore' }).unref();
-    } catch {
-      /* ignore */
-    }
-    setTimeout(() => app.quit(), 800);
+    scheduleSelfDelete();
+    setTimeout(() => app.quit(), 600);
     return { ok: true };
   }
   return { ok: false, message: 'No se encontró la app instalada. Búscala en el menú inicio.' };
 });
 
 ipcMain.handle('close-installer', () => {
+  if (installCompleted) scheduleSelfDelete();
   app.quit();
 });
 
 app.whenReady().then(createWindow);
+
+app.on('will-quit', () => {
+  if (installCompleted) scheduleSelfDelete();
+});
 
 app.on('window-all-closed', () => {
   app.quit();

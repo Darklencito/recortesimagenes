@@ -4,11 +4,12 @@ import { NotificationBell, NotificationPanel, type UpdateStatusInfo } from './co
 import type { NotificationItem } from './components/Toast';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
-import type { CutMode, GridConfig, Guides, OutputFormat, ResizeConfig, SliceRect, SliceResult, SourceImage } from './types';
+import type { CutMode, GridConfig, Guides, OptimizationLevel, OutputFormat, ResizeConfig, SliceRect, SliceResult, SourceImage } from './types';
 import { UploadPanel } from './components/UploadPanel';
 import { ResolutionPanel } from './components/ResolutionPanel';
 import { CutSettingsPanel } from './components/CutSettingsPanel';
 import { ExportPanel } from './components/ExportPanel';
+import { OptimizePanel } from './components/OptimizePanel';
 import { CropResizePanel } from './components/CropResizePanel';
 import { PresetsPanel } from './components/PresetsPanel';
 import type { Preset } from './components/PresetsPanel';
@@ -21,6 +22,7 @@ import { applySpacing, computeSlicesFromGrid, computeSlicesFromGuides, guidesFro
 import type { CutSpacing } from './utils/slicing';
 import { renderSlices, revokeSliceResults } from './utils/renderSlices';
 import { canvasToOutputBlob, cropAndResizeCanvas } from './utils/imageTransform';
+import { optimizeCanvasToBlob } from './utils/optimizeImage';
 // pdfjs e loadImage se cargan bajo demanda (ver rasterizePdf / handlePaste).
 
 const DEFAULT_GRID: GridConfig = { rows: 1, cols: 2 };
@@ -132,6 +134,22 @@ export default function App() {
   const updateResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [activeTab, setActiveTab] = useState<'cut' | 'resize' | 'export' | 'presets'>('cut');
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [selectedRegionIndex, setSelectedRegionIndex] = useState<number | null>(null);
+  const [optimizeEnabled, setOptimizeEnabled] = useState(() => {
+    try {
+      return localStorage.getItem('nodos-opt-enabled') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [optimizeLevel, setOptimizeLevel] = useState<OptimizationLevel>(() => {
+    try {
+      const v = localStorage.getItem('nodos-opt-level');
+      return v === 'lossless' || v === 'balanced' || v === 'aggressive' ? v : 'balanced';
+    } catch {
+      return 'balanced';
+    }
+  });
   const [account, setAccount] = useState<UserAccount | null>(null);
   const [transactions, setTransactions] = useState<CreditTransaction[]>([]);
   const [processLogs, setProcessLogs] = useState<ProcessLog[]>([]);
@@ -328,6 +346,8 @@ export default function App() {
       localStorage.setItem('nodos-bg', bgColor);
       localStorage.setItem('nodos-spacing', JSON.stringify(spacing));
       localStorage.setItem('nodos-resize', JSON.stringify(resize));
+      localStorage.setItem('nodos-opt-enabled', optimizeEnabled ? '1' : '0');
+      localStorage.setItem('nodos-opt-level', optimizeLevel);
     } catch {
       /* storage no disponible */
     }
@@ -341,7 +361,7 @@ export default function App() {
     }, 350);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [format, quality, bgColor, spacing, resize]);
+  }, [format, quality, bgColor, spacing, resize, optimizeEnabled, optimizeLevel]);
 
   // Pegar imagen desde el portapapeles (Ctrl+V)
   useEffect(() => {
@@ -528,6 +548,7 @@ export default function App() {
     setMode('grid');
     setGrid(DEFAULT_GRID);
     setGuides(guidesFromGrid(next.width, next.height, DEFAULT_GRID));
+    setSelectedRegionIndex(null);
     setHistory({ past: [], future: [] });
   }
 
@@ -568,7 +589,9 @@ export default function App() {
         background: format === 'image/jpeg' ? bgColor : null,
         sharpen,
       });
-      const blob = await canvasToOutputBlob(outCanvas, format, quality);
+      const blob = optimizeEnabled
+        ? (await optimizeCanvasToBlob(outCanvas, format, quality, optimizeLevel)).blob
+        : await canvasToOutputBlob(outCanvas, format, quality);
       const ext = format === 'image/jpeg' ? 'jpg' : format === 'image/webp' ? 'webp' : 'png';
       const base = (source.name.replace(/\.[^.]+$/, '') || 'imagen').replace(/[\\/:*?"<>|]/g, '_');
       const filename = `${base}-${outCanvas.width}x${outCanvas.height}.${ext}`;
@@ -632,7 +655,8 @@ export default function App() {
     const rects = currentRects(src);
     if (rects.length === 0) throw new Error('No hay cortes para generar.');
     const rc = resize.mode === 'original' ? null : { ...resize, dpi: src.pdfDpi ?? 300 };
-    return renderSlices(src.canvas, rects, format, quality, format === 'image/jpeg' ? bgColor : null, rc);
+    const opt = optimizeEnabled ? { enabled: true, level: optimizeLevel } : null;
+    return renderSlices(src.canvas, rects, format, quality, format === 'image/jpeg' ? bgColor : null, rc, opt);
   }
 
   async function handleDivide() {
@@ -707,7 +731,8 @@ export default function App() {
         const base = mode === 'grid' ? computeSlicesFromGrid(w, h, grid) : computeSlicesFromGuides(w, h, guides);
         const rects = applySpacing(base, w, h, spacing);
         const rc = resize.mode === 'original' ? null : { ...resize, dpi: usedDpi ?? 300 };
-        const slices = await renderSlices(canvas, rects, format, quality, format === 'image/jpeg' ? bgColor : null, rc);
+        const opt = optimizeEnabled ? { enabled: true, level: optimizeLevel } : null;
+        const slices = await renderSlices(canvas, rects, format, quality, format === 'image/jpeg' ? bgColor : null, rc, opt);
         const folderName = (f.name.replace(/\.[^.]+$/, '') || 'archivo').replace(/[\\\\/:*?"<>|]/g, '_');
         const folder = zip.folder(folderName);
         for (const s of slices) folder?.file(s.filename, s.blob);
@@ -1028,13 +1053,22 @@ export default function App() {
                       grid={grid}
                       guides={guides}
                       dividing={busy}
-                      onModeChange={setMode}
+                      onModeChange={(m) => {
+                        setMode(m);
+                        setSelectedRegionIndex(null);
+                      }}
                       onGridChange={updateGrid}
                       onGuidesChange={updateGuides}
                       onDivide={handleDivide}
                       spacing={spacing}
                       onSpacingChange={setSpacing}
                       hideAction
+                      selectedRegion={
+                        mode === 'guides' && selectedRegionIndex != null
+                          ? (computeSlicesFromGuides(source.width, source.height, guides)[selectedRegionIndex] ?? null)
+                          : null
+                      }
+                      selectedRegionIndex={selectedRegionIndex}
                     />
                   </>
                 )}
@@ -1060,22 +1094,33 @@ export default function App() {
                 )}
 
                 {activeTab === 'export' && (
-                  <ExportPanel
-                    format={format}
-                    quality={quality}
-                    background={bgColor}
-                    hasSlices={slices.length > 0}
-                    busy={busy}
-                    onFormatChange={setFormat}
-                    onQualityChange={setQuality}
-                    onBackgroundChange={setBgColor}
-                    resize={resize}
-                    onResizeChange={setResize}
-                    referenceDpi={source.pdfDpi ?? 300}
-                    onApply={handleDivide}
-                    onDownloadZip={handleDownloadZip}
-                    hideActions
-                  />
+                  <>
+                    <ExportPanel
+                      format={format}
+                      quality={quality}
+                      background={bgColor}
+                      hasSlices={slices.length > 0}
+                      busy={busy}
+                      onFormatChange={setFormat}
+                      onQualityChange={setQuality}
+                      onBackgroundChange={setBgColor}
+                      resize={resize}
+                      onResizeChange={setResize}
+                      referenceDpi={source.pdfDpi ?? 300}
+                      onApply={handleDivide}
+                      onDownloadZip={handleDownloadZip}
+                      hideActions
+                    />
+                    <OptimizePanel
+                      source={source}
+                      format={format}
+                      quality={quality}
+                      enabled={optimizeEnabled}
+                      level={optimizeLevel}
+                      onEnabledChange={setOptimizeEnabled}
+                      onLevelChange={setOptimizeLevel}
+                    />
+                  </>
                 )}
 
                 {activeTab === 'presets' && (
@@ -1089,6 +1134,32 @@ export default function App() {
               </div>
 
               <div className="shrink-0 space-y-2 border-t border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/80">
+                <div className="flex items-center justify-between rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-2.5 py-1.5 dark:border-emerald-900/60 dark:bg-emerald-500/10">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('export')}
+                    className="flex min-w-0 items-center gap-1.5 text-left text-[11px] font-semibold text-emerald-800 hover:underline dark:text-emerald-300"
+                    title="Abrir opciones avanzadas de optimización tipo TinyPNG"
+                  >
+                    <span>Optimizar imagen (TinyPNG)</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={optimizeEnabled}
+                    onClick={() => setOptimizeEnabled((v) => !v)}
+                    className={`relative inline-flex h-4 w-8 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors ${
+                      optimizeEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                    }`}
+                    title={optimizeEnabled ? 'Optimización sin pérdida activa' : 'Activar optimización tipo TinyPNG'}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-3 w-3 transform rounded-full bg-white shadow-xs transition ${
+                        optimizeEnabled ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
                 {notice && (
                   <div className="truncate rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs text-indigo-800 dark:border-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200" title={notice}>
                     {notice}
@@ -1161,6 +1232,8 @@ export default function App() {
                   resizeMode={activeTab === 'resize'}
                   targetDimensions={targetDimensions}
                   onToggleResizeMode={() => setActiveTab((t) => (t === 'resize' ? 'cut' : 'resize'))}
+                  selectedRegionIndex={selectedRegionIndex}
+                  onSelectRegion={setSelectedRegionIndex}
                 />
               </Suspense>
             </div>

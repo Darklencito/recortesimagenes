@@ -17,7 +17,10 @@ instalador-custom
 installer/node_modules
 installer/release
 installer/dist
+installer/*.exe
 *.local
+*.pfx
+*.cer
 
 # Editor directories and files
 .vscode/*
