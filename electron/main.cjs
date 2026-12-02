@@ -1,6 +1,19 @@
-const { app, BrowserWindow, dialog, Menu, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { autoUpdater } = require('electron-updater');
+
+function clearPendingUpdaterCache() {
+  try {
+    const localAppData = process.env.LOCALAPPDATA || path.join(app.getPath('appData'), '..', 'Local');
+    const pendingDir = path.join(localAppData, 'cortesmail-updater', 'pending');
+    if (fs.existsSync(pendingDir)) {
+      fs.rmSync(pendingDir, { recursive: true, force: true });
+    }
+  } catch {
+    /* ignorar si está bloqueado */
+  }
+}
 
 const isDev = !app.isPackaged;
 
@@ -50,9 +63,13 @@ app.whenReady().then(() => {
     autoUpdater.on('update-not-available', () => send({ status: 'up-to-date' }));
     autoUpdater.on('download-progress', (p) => send({ status: 'downloading', percent: Math.round(p?.percent ?? 0) }));
     autoUpdater.on('update-downloaded', (info) => send({ status: 'downloaded', version: info?.version }));
-    autoUpdater.on('error', (err) => send({ status: 'error', message: err?.message }));
+    autoUpdater.on('error', (err) => {
+      clearPendingUpdaterCache();
+      send({ status: 'error', message: err?.message });
+    });
 
     autoUpdater.checkForUpdatesAndNotify().catch(() => {
+      clearPendingUpdaterCache();
       send({ status: 'error', message: 'No se pudo verificar actualizaciones.' });
     });
   }
@@ -64,7 +81,9 @@ app.whenReady().then(() => {
   });
 
   ipcMain.on('check-for-updates', () => {
+    clearPendingUpdaterCache();
     autoUpdater.checkForUpdates().catch((err) => {
+      clearPendingUpdaterCache();
       try {
         win.webContents.send('update-status', { status: 'error', message: err?.message || 'Error al verificar actualizaciones.' });
       } catch {
