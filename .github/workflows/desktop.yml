@@ -19,6 +19,8 @@ jobs:
       - run: npm run electron:build:win
         env:
           GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v5
         with:
           name: windows-installer
@@ -51,6 +53,9 @@ jobs:
       - name: Build custom installer
         working-directory: installer
         run: npm run build:win
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       - uses: actions/upload-artifact@v5
         with:
           name: custom-installer
